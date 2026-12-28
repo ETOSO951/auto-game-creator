@@ -220,23 +220,51 @@
 
         #skill-btn {
             pointer-events: auto;
-            width: 60px;
-            height: 60px;
+            width: 64px;
+            height: 64px;
             border-radius: 50%;
-            background: rgba(0, 240, 255, 0.2);
+            background: rgba(13, 22, 38, 0.85);
             border: 2px solid var(--cyan-glow);
             color: var(--cyan-glow);
-            font-weight: bold;
+            font-weight: 800;
+            font-size: 0.75rem;
+            letter-spacing: 1px;
             display: flex;
+            flex-direction: column;
             justify-content: center;
             align-items: center;
-            box-shadow: 0 0 15px rgba(0, 240, 255, 0.3);
+            box-shadow: 0 0 15px rgba(0, 240, 255, 0.25);
             cursor: pointer;
-            transition: background 0.1s;
+            position: relative;
+            overflow: hidden;
+            transition: transform 0.1s, border-color 0.2s, box-shadow 0.2s;
         }
 
         #skill-btn:active {
-            background: rgba(0, 240, 255, 0.5);
+            transform: scale(0.92);
+        }
+
+        #skill-btn.ready {
+            border-color: #ffcc00;
+            color: #ffcc00;
+            box-shadow: 0 0 20px rgba(255, 204, 0, 0.5);
+            animation: pulse-ready 1.5s infinite alternate;
+        }
+
+        #skill-cd-overlay {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 0%;
+            background: rgba(0, 0, 0, 0.65);
+            pointer-events: none;
+            transition: height 0.05s linear;
+        }
+
+        @keyframes pulse-ready {
+            0% { box-shadow: 0 0 10px rgba(255, 204, 0, 0.4); }
+            100% { box-shadow: 0 0 22px rgba(255, 204, 0, 0.8); }
         }
 
         /* レリック選択画面 / ルート分岐画面オーバーレイ */
@@ -396,7 +424,10 @@
         <!-- 下部操作HUD -->
         <div id="hud-bottom">
             <div class="control-hint">ドラッグ: 移動 / フリック: ダッシュ</div>
-            <div id="skill-btn" onclick="triggerSkill()">SKILL</div>
+            <div id="skill-btn" onclick="triggerSkill()">
+                <div id="skill-cd-overlay"></div>
+                <span style="z-index: 2;">SKILL</span>
+            </div>
         </div>
     </div>
 
@@ -501,6 +532,9 @@
         player.isDash = false;
         player.dashTimer = 0;
         player.dashCooldown = 0;
+        player.skillCooldown = 0;
+        player.dashHitEnemies = new Set();
+        particles = [];
     }
 
     // デバイス非依存の高精度インプットマネージャー
@@ -552,21 +586,20 @@
         const moveDist = Math.hypot(pos.x - input.lastX, pos.y - input.lastY);
         const instantaneousSpeed = moveDist / (dt * 1000);
         
-        // ローパスフィルタによるフリック速度予測
-        input.flickSpeed = input.flickSpeed * 0.3 + instantaneousSpeed * 0.7;
+        input.flickSpeed = input.flickSpeed * 0.25 + instantaneousSpeed * 0.75;
         input.lastX = pos.x;
         input.lastY = pos.y;
         input.lastTime = now;
 
-        // デバイス解像度に依存しない比率による不感帯と入力感度計算
         const minDim = Math.min(logicalWidth, logicalHeight);
-        const deadzone = Math.max(5, minDim * 0.012);
-        const maxDist = Math.max(36, minDim * 0.10);
+        const deadzone = Math.max(4, minDim * 0.01);
+        const maxDist = Math.max(32, minDim * 0.09);
 
         if (dist > deadzone) {
             const normalizedDist = Math.min(1, (dist - deadzone) / (maxDist - deadzone));
-            // スムーズステップ補間による吸い付き感向上
-            const smoothFactor = normalizedDist * normalizedDist * (3 - 2 * normalizedDist);
+            // 指数付きS字レスポンスカーブによる極上の操作感度補正
+            const curve = Math.pow(normalizedDist, 1.35);
+            const smoothFactor = curve * curve * (3 - 2 * curve);
             input.targetX = (dx / dist) * smoothFactor;
             input.targetY = (dy / dist) * smoothFactor;
         } else {
@@ -606,11 +639,13 @@
     // プレイヤーオブジェクト（物理・ヒットボックス完全同期）
     let player = {
         x: 0, y: 0, vx: 0, vy: 0,
-        radius: 12, hitRadius: 10, // グラフィックとヒットボックスの厳密な整合性
+        radius: 12, hitRadius: 10,
         baseSpeed: 380,
         hp: 100, maxHp: 100,
         isDash: false, dashTimer: 0,
-        dashCooldown: 0
+        dashCooldown: 0,
+        skillCooldown: 0, skillMaxCooldown: 4.0,
+        dashHitEnemies: new Set()
     };
 
     let enemies = [];
@@ -634,31 +669,76 @@
         initStage();
     }
 
+    // オブジェクト間のめり込み・重なりを防止する安全スポーン位置算出
+    function findSafePosition(radius, existingCircles, existingRects, minMargin = 25) {
+        let safePos = { x: logicalWidth / 2, y: logicalHeight / 2 };
+        let attempts = 0;
+        const boundsTop = 80;
+        const boundsBottom = logicalHeight - 80;
+
+        while (attempts < 100) {
+            attempts++;
+            const testX = radius + Math.random() * (logicalWidth - radius * 2);
+            const testY = boundsTop + Math.random() * (boundsBottom - boundsTop);
+
+            let overlap = false;
+            for (let c of existingCircles) {
+                if (Math.hypot(testX - c.x, testY - c.y) < radius + c.radius + minMargin) {
+                    overlap = true;
+                    break;
+                }
+            }
+            if (overlap) continue;
+
+            for (let r of existingRects) {
+                const closestX = Math.max(r.x, Math.min(testX, r.x + r.w));
+                const closestY = Math.max(r.y, Math.min(testY, r.y + r.h));
+                if (Math.hypot(testX - closestX, testY - closestY) < radius + minMargin) {
+                    overlap = true;
+                    break;
+                }
+            }
+
+            if (!overlap) {
+                safePos = { x: testX, y: testY };
+                break;
+            }
+        }
+        return safePos;
+    }
+
     function initStage() {
         resetGameState();
         player.x = logicalWidth / 2;
-        player.y = logicalHeight / 2 + 100;
+        player.y = logicalHeight - 120;
         player.hp = player.maxHp;
 
-        // 敵の生成（論理座標系基準）
+        // 固定障害物の決定
+        obstacles = [
+            { x: logicalWidth / 2 - 90, y: logicalHeight / 2 - 30, w: 180, h: 18, type: 'WALL' }
+        ];
+
+        // 敵の安全生成
         enemies = [];
         const enemyCount = 3 + Math.floor(Math.random() * 2);
-        for (let i = 0; i < enemyCount; i++) {
-            enemies.push({
-                x: logicalWidth / 2 + (Math.random() - 0.5) * (logicalWidth * 0.5),
-                y: logicalHeight / 2 - 150 + (Math.random() - 0.5) * 100,
-                radius: 14,
-                type: Math.random() > 0.5 ? 'LANCER' : 'SNIPER',
-                vx: 0, vy: 0,
-                hp: 30, maxHp: 30,
-                stunTimer: 0
-            });
-        }
+        const occupiedCircles = [{ x: player.x, y: player.y, radius: player.radius + 60 }];
 
-        // 障害物（論理座標系基準）
-        obstacles = [
-            { x: logicalWidth / 2 - 100, y: logicalHeight / 2 - 50, w: 200, h: 15, type: 'WALL' }
-        ];
+        for (let i = 0; i < enemyCount; i++) {
+            const eRadius = 14;
+            const safePos = findSafePosition(eRadius, occupiedCircles, obstacles, 35);
+            const enemy = {
+                id: i + 1,
+                x: safePos.x,
+                y: safePos.y,
+                radius: eRadius,
+                type: Math.random() > 0.4 ? 'LANCER' : 'SNIPER',
+                vx: 0, vy: 0,
+                hp: 35, maxHp: 35,
+                stunTimer: 0
+            };
+            enemies.push(enemy);
+            occupiedCircles.push({ x: enemy.x, y: enemy.y, radius: eRadius });
+        }
 
         stageGoal = { type: 'KILL_ALL', target: enemies.length, current: 0 };
         updateHUD();
@@ -670,14 +750,14 @@
             player.isDash = true;
             player.dashTimer = spec.dashDuration;
             player.dashCooldown = spec.cooldown;
+            player.dashHitEnemies.clear(); // 多重ヒット判定フラグのリセット
             
-            const dashSpeedPx = spec.dashSpeed * 40; // 秒間移動ピクセル数
+            const dashSpeedPx = spec.dashSpeed * 40;
             player.vx = input.dashVector.x * dashSpeedPx;
             player.vy = input.dashVector.y * dashSpeedPx;
 
-            // ヒットストップとスクリーンシェイクの演出調和
-            triggerShake(8);
-            hitStopTimer = 0.04; // ダッシュ開始時にも40msのタイトなヒットストップを付与して手応えを向上
+            triggerShake(6);
+            hitStopTimer = 0.02;
             triggerHitFlash();
 
             for(let i = 0; i < 14; i++) {
@@ -685,35 +765,42 @@
                     x: player.x, y: player.y,
                     vx: -input.dashVector.x * (120 + Math.random() * 220) + (Math.random() - 0.5) * 100,
                     vy: -input.dashVector.y * (120 + Math.random() * 220) + (Math.random() - 0.5) * 100,
-                    life: 0.3, maxLife: 0.3, color: '#00f0ff', isDead: false
+                    life: 0.28, maxLife: 0.28, color: '#00f0ff', isDead: false
                 });
             }
         }
     }
 
     function triggerSkill() {
-        if (gameState !== 'PLAYING') return;
-        triggerShake(16);
-        hitStopTimer = 0.1; // 100ミリ秒の深く上質なヒットストップ
+        if (gameState !== 'PLAYING' || player.skillCooldown > 0) return;
+        
+        player.skillCooldown = player.skillMaxCooldown;
+        triggerShake(14);
+        hitStopTimer = 0.09;
         triggerHitFlash();
         
         for(let i = 0; i < 28; i++) {
             const angle = (Math.PI * 2 / 28) * i;
             particles.push({
                 x: player.x, y: player.y,
-                vx: Math.cos(angle) * 380, vy: Math.sin(angle) * 380,
+                vx: Math.cos(angle) * 420, vy: Math.sin(angle) * 420,
                 life: 0.45, maxLife: 0.45, color: '#ffcc00', isDead: false
             });
         }
         
         enemies.forEach(e => {
             const dist = Math.hypot(e.x - player.x, e.y - player.y);
-            if (dist < 140) {
-                e.hp -= 25;
+            if (dist < 150) {
+                e.hp -= 28;
                 const pushAngle = Math.atan2(e.y - player.y, e.x - player.x);
-                e.vx += Math.cos(pushAngle) * 550;
-                e.vy += Math.sin(pushAngle) * 550;
-                e.stunTimer = 0.4;
+                e.vx += Math.cos(pushAngle) * 600;
+                e.vy += Math.sin(pushAngle) * 600;
+                e.stunTimer = 0.45;
+                if (e.hp <= 0) {
+                    e.isDead = true;
+                    score.kills++;
+                    stageGoal.current++;
+                }
             }
         });
     }
@@ -866,6 +953,7 @@
             }
 
             if (player.dashCooldown > 0) player.dashCooldown -= subDt;
+            if (player.skillCooldown > 0) player.skillCooldown -= subDt;
 
             player.x += player.vx * subDt;
             player.y += player.vy * subDt;
@@ -877,7 +965,7 @@
                     e.stunTimer -= subDt;
                 } else {
                     const angle = Math.atan2(player.y - e.y, player.x - e.x);
-                    const enemyAccel = 480;
+                    const enemyAccel = 460;
                     e.vx += Math.cos(angle) * enemyAccel * subDt;
                     e.vy += Math.sin(angle) * enemyAccel * subDt;
                 }
@@ -889,12 +977,13 @@
                 e.x += e.vx * subDt;
                 e.y += e.vy * subDt;
 
-                // 接触ダメージ
                 const dist = Math.hypot(player.x - e.x, player.y - e.y);
+
+                // 敵との接触ダメージ
                 if (dist < player.hitRadius + e.radius) {
                     if (!player.isDash) {
-                        player.hp -= 42 * subDt;
-                        triggerShake(2.5);
+                        player.hp -= 36 * subDt;
+                        triggerShake(2.0);
                         triggerHitFlash();
                         if (player.hp <= 0) {
                             player.hp = 0;
@@ -903,28 +992,34 @@
                     }
                 }
 
-                // ダッシュ接触・攻撃判定
-                if (player.isDash && dist < player.radius + e.radius + 14) {
-                    e.hp -= 35;
-                    e.vx += input.dashVector.x * 650;
-                    e.vy += input.dashVector.y * 650;
-                    e.stunTimer = 0.5;
-                    hitStopTimer = 0.08;
-                    triggerShake(9);
-                    triggerHitFlash();
+                // ダッシュ攻撃判定（多重ヒット防止フラグ適用）
+                if (player.isDash && dist < player.radius + e.radius + 12) {
+                    if (!player.dashHitEnemies.has(e.id)) {
+                        player.dashHitEnemies.add(e.id);
+                        
+                        e.hp -= 38;
+                        const pushForce = 700;
+                        e.vx = input.dashVector.x * pushForce;
+                        e.vy = input.dashVector.y * pushForce;
+                        e.stunTimer = 0.4;
+                        
+                        hitStopTimer = 0.06;
+                        triggerShake(8);
+                        triggerHitFlash();
 
-                    for (let i = 0; i < 5; i++) {
-                        particles.push({
-                            x: e.x, y: e.y,
-                            vx: (Math.random() - 0.5) * 320, vy: (Math.random() - 0.5) * 320,
-                            life: 0.25, maxLife: 0.25, color: '#ffcc00', isDead: false
-                        });
-                    }
+                        for (let i = 0; i < 7; i++) {
+                            particles.push({
+                                x: e.x, y: e.y,
+                                vx: (Math.random() - 0.5) * 350, vy: (Math.random() - 0.5) * 350,
+                                life: 0.25, maxLife: 0.25, color: '#ffcc00', isDead: false
+                            });
+                        }
 
-                    if (e.hp <= 0) {
-                        e.isDead = true;
-                        score.kills++;
-                        stageGoal.current++;
+                        if (e.hp <= 0) {
+                            e.isDead = true;
+                            score.kills++;
+                            stageGoal.current++;
+                        }
                     }
                 }
             });
@@ -1017,11 +1112,28 @@
         });
         ctx.shadowBlur = 0;
 
-        // プレイヤー描画（視覚的ヒットボックスの完全整合性）
+        // プレイヤーの足元指示器・CDゲージ描画
+        if (player.dashCooldown > 0) {
+            const spec = WEAPON_SPECS[currentWeapon];
+            const cdRatio = 1 - (player.dashCooldown / spec.cooldown);
+            ctx.strokeStyle = 'rgba(0, 240, 255, 0.4)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius + 7, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * cdRatio));
+            ctx.stroke();
+        } else {
+            ctx.strokeStyle = 'rgba(0, 240, 255, 0.8)';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(player.x, player.y, player.radius + 6, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+
+        // プレイヤー本体描画
         ctx.strokeStyle = player.isDash ? '#ffffff' : '#00f0ff';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
-        ctx.arc(player.x, player.y, player.radius + (player.dashCooldown <= 0 ? 4 : 1), 0, Math.PI * 2);
+        ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
         ctx.stroke();
 
         ctx.fillStyle = player.isDash ? '#ffffff' : '#00f0ff';
@@ -1036,6 +1148,18 @@
         document.getElementById('hp-fill').style.width = `${(player.hp / player.maxHp) * 100}%`;
         document.getElementById('stage-counter').innerText = `STAGE ${score.stage}-${score.subStage}`;
         document.getElementById('clear-condition').innerText = `殲滅: ${stageGoal.current}/${stageGoal.target}`;
+
+        // スキルCDのボタンUI表示更新
+        const skillBtn = document.getElementById('skill-btn');
+        const overlay = document.getElementById('skill-cd-overlay');
+        if (player.skillCooldown > 0) {
+            const cdPercent = (player.skillCooldown / player.skillMaxCooldown) * 100;
+            overlay.style.height = `${cdPercent}%`;
+            skillBtn.classList.remove('ready');
+        } else {
+            overlay.style.height = '0%';
+            skillBtn.classList.add('ready');
+        }
     }
 
     function checkStageClear() {
