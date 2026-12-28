@@ -451,11 +451,12 @@
     window.addEventListener('resize', resizeCanvas);
     resizeCanvas();
 
-    // 入力管理
+    // 入力管理（動的アンカー・デッドゾーン・厳密なフリック判定対応）
     const input = {
         x: 0, y: 0,
         isDown: false,
         startX: 0, startY: 0,
+        startTime: 0,
         dashVector: { x: 0, y: 0 }
     };
 
@@ -463,43 +464,47 @@
         input.isDown = true;
         input.startX = e.clientX;
         input.startY = e.clientY;
-        updateInputPos(e);
-    });
-
-    canvas.addEventListener('pointermove', (e) => {
-        if (input.isDown) {
-            updateInputPos(e);
-        }
-    });
-
-    canvas.addEventListener('pointerup', (e) => {
-        if (input.isDown) {
-            // フリック判定（ダッシュ）
-            const dx = e.clientX - input.startX;
-            const dy = e.clientY - input.startY;
-            const dist = Math.hypot(dx, dy);
-            if (dist > 30) {
-                input.dashVector = { x: dx / dist, y: dy / dist };
-                triggerDash();
-            }
-        }
-        input.isDown = false;
+        input.startTime = performance.now();
         input.x = 0;
         input.y = 0;
     });
 
-    function updateInputPos(e) {
-        const rect = canvas.getBoundingClientRect();
-        const centerX = rect.width / 2;
-        const centerY = rect.height - 100; // 下部バー付近を基準
-        input.x = (e.clientX - rect.left - centerX) / 50;
-        input.y = (e.clientY - rect.top - centerY) / 50;
-        const len = Math.hypot(input.x, input.y);
-        if (len > 1) {
-            input.x /= len;
-            input.y /= len;
+    canvas.addEventListener('pointermove', (e) => {
+        if (!input.isDown) return;
+        const dx = e.clientX - input.startX;
+        const dy = e.clientY - input.startY;
+        const dist = Math.hypot(dx, dy);
+        const deadzone = 10; // 微小な揺れを無視するデッドゾーン
+
+        if (dist > deadzone) {
+            const effectiveDist = dist - deadzone;
+            const maxDist = 80;
+            const power = Math.min(1, effectiveDist / maxDist);
+            input.x = (dx / dist) * power;
+            input.y = (dy / dist) * power;
+        } else {
+            input.x = 0;
+            input.y = 0;
         }
-    }
+    });
+
+    canvas.addEventListener('pointerup', (e) => {
+        if (!input.isDown) return;
+        const dx = e.clientX - input.startX;
+        const dy = e.clientY - input.startY;
+        const dist = Math.hypot(dx, dy);
+        const duration = performance.now() - input.startTime;
+
+        // フリック判定（短時間かつ一定距離以上移動した場合のみダッシュ）
+        if (dist > 40 && duration < 300) {
+            input.dashVector = { x: dx / dist, y: dy / dist };
+            triggerDash();
+        }
+
+        input.isDown = false;
+        input.x = 0;
+        input.y = 0;
+    });
 
     // ゲームオブジェクト
     let player = {
@@ -598,80 +603,127 @@
         checkStageClear();
     }
 
-    // メインゲームループ
-    let lastTime = 0;
+    // 矩形と円の衝突判定・押し出し処理（AABB vs Circle）
+    function resolveCircleRectCollision(circle, rect) {
+        // 円の中心から矩形の最も近い点を計算
+        const closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.w));
+        const closestY = Math.max(rect.y, Math.min(circle.y, rect.y + rect.h));
+
+        const distX = circle.x - closestX;
+        const distY = circle.y - closestY;
+        const distance = Math.hypot(distX, distY);
+
+        if (distance < circle.radius) {
+            // めり込み発生時の押し出しベクトル計算
+            let overlap = circle.radius - distance;
+            let nx = distX / (distance || 1);
+            let ny = distY / (distance || 1);
+
+            circle.x += nx * overlap;
+            circle.y += ny * overlap;
+
+            // 速度の反射・減衰（壁バウンド効果）
+            if (circle.vx !== undefined && circle.vy !== undefined) {
+                const dot = circle.vx * nx + circle.vy * ny;
+                circle.vx -= 1.5 * dot * nx;
+                circle.vy -= 1.5 * dot * ny;
+                circle.vx *= 0.6;
+                circle.vy *= 0.6;
+            }
+        }
+    }
+
+    // メインゲームループ（Delta Time駆動によるフレームレート独立化）
+    let lastTime = performance.now();
     function gameLoop(timestamp) {
-        if (!lastTime) lastTime = timestamp;
-        const dt = timestamp - lastTime;
+        const dt = Math.min((timestamp - lastTime) / 1000, 0.1); // 最大0.1秒までに制限してワープ防止
         lastTime = timestamp;
 
         if (gameState === 'PLAYING') {
-            update();
+            update(dt);
             render();
         }
         requestAnimationFrame(gameLoop);
     }
 
-    function update() {
+    function update(dt) {
+        const timeScale = dt * 60; // 60FPS基準の補正係数
+
         // プレイヤームーブメント
         if (player.isDash) {
-            player.x += input.dashVector.x * 12;
-            player.y += input.dashVector.y * 12;
-            player.dashTimer--;
+            player.x += input.dashVector.x * 14 * timeScale;
+            player.y += input.dashVector.y * 14 * timeScale;
+            player.dashTimer -= timeScale;
             if (player.dashTimer <= 0) player.isDash = false;
         } else {
-            player.x += input.x * player.speed;
-            player.y += input.y * player.speed;
+            player.x += input.x * player.speed * timeScale;
+            player.y += input.y * player.speed * timeScale;
         }
 
         // 画面外制御
-        player.x = Math.max(20, Math.min(canvas.width - 20, player.x));
-        player.y = Math.max(80, Math.min(canvas.height - 80, player.y));
+        player.x = Math.max(player.radius, Math.min(canvas.width - player.radius, player.x));
+        player.y = Math.max(80 + player.radius, Math.min(canvas.height - player.radius, player.y));
 
-        if (player.dashCooldown > 0) player.dashCooldown--;
+        // 障害物との衝突判定（プレイヤー）
+        obstacles.forEach(o => {
+            resolveCircleRectCollision(player, o);
+        });
+
+        if (player.dashCooldown > 0) player.dashCooldown -= timeScale;
 
         // 敵の更新と物理干渉
         enemies.forEach((e, index) => {
             if (e.stunTimer > 0) {
-                e.stunTimer--;
+                e.stunTimer -= timeScale;
             } else {
                 // プレイヤーへ緩やかに追尾
                 const angle = Math.atan2(player.y - e.y, player.x - e.x);
-                e.vx += Math.cos(angle) * 0.1;
-                e.vy += Math.sin(angle) * 0.1;
+                e.vx += Math.cos(angle) * 0.15 * timeScale;
+                e.vy += Math.sin(angle) * 0.15 * timeScale;
             }
 
-            e.vx *= 0.9;
-            e.vy *= 0.9;
-            e.x += e.vx;
-            e.y += e.vy;
+            e.vx *= Math.pow(0.85, timeScale);
+            e.vy *= Math.pow(0.85, timeScale);
+            e.x += e.vx * timeScale;
+            e.y += e.vy * timeScale;
+
+            // 障害物との衝突判定（敵）
+            obstacles.forEach(o => {
+                resolveCircleRectCollision(e, o);
+            });
 
             // プレイヤーとの接触判定
             const dist = Math.hypot(player.x - e.x, player.y - e.y);
             if (dist < player.radius + e.radius && !player.isDash) {
-                player.hp -= 1;
+                player.hp -= 1 * timeScale;
                 if (player.hp <= 0) {
+                    player.hp = 0;
                     gameOver();
                 }
             }
 
-            // 敵同士の衝突（物理干渉 / フレンドリーファイアの基礎）
+            // 敵同士の衝突（物理干渉）
             enemies.forEach((other, oIndex) => {
                 if (index !== oIndex) {
                     const od = Math.hypot(e.x - other.x, e.y - other.y);
-                    if (od < e.radius + other.radius) {
-                        e.vx -= (other.x - e.x) * 0.1;
-                        e.vy -= (other.y - e.y) * 0.1;
+                    const minDist = e.radius + other.radius;
+                    if (od < minDist) {
+                        const overlap = minDist - od;
+                        const angle = Math.atan2(e.y - other.y, e.x - other.x);
+                        e.x += Math.cos(angle) * overlap * 0.5;
+                        e.y += Math.sin(angle) * overlap * 0.5;
+                        e.vx += Math.cos(angle) * 0.5 * timeScale;
+                        e.vy += Math.sin(angle) * 0.5 * timeScale;
                     }
                 }
             });
 
             // ダッシュでの敵撃破判定
-            if (player.isDash && dist < player.radius + e.radius + 10) {
-                e.hp -= 30;
-                e.vx += input.dashVector.x * 15;
-                e.vy += input.dashVector.y * 15;
-                e.stunTimer = 30;
+            if (player.isDash && dist < player.radius + e.radius + 12) {
+                e.hp -= 35;
+                e.vx += input.dashVector.x * 12;
+                e.vy += input.dashVector.y * 12;
+                e.stunTimer = 35;
             }
 
             if (e.hp <= 0) {
@@ -684,9 +736,9 @@
 
         // パーティクル更新
         particles.forEach((p, index) => {
-            p.x += p.vx;
-            p.y += p.vy;
-            p.life--;
+            p.x += p.vx * timeScale;
+            p.y += p.vy * timeScale;
+            p.life -= timeScale;
             if (p.life <= 0) particles.splice(index, 1);
         });
 
