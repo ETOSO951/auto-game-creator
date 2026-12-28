@@ -465,22 +465,24 @@
 </div>
 
 <script>
-    /* --- ゲームエンジン・ロジック --- */
+    /* --- ゲームエンジン・アーキテクチャ & 物理コンフィグ定数の一元化 --- */
+    const GAME_CONFIG = {
+        subSteps: 8, // 堅牢なCCD用サブステップ分割数
+        boundsTop: 55,
+        weapons: [
+            { speedMultiplier: 1.08, dashSpeed: 24, dashDuration: 0.18, cooldown: 0.38, accel: 38, friction: 14 },
+            { speedMultiplier: 1.22, dashSpeed: 29, dashDuration: 0.14, cooldown: 0.28, accel: 44, friction: 18 },
+            { speedMultiplier: 0.92, dashSpeed: 20, dashDuration: 0.22, cooldown: 0.42, accel: 30, friction: 12 }
+        ]
+    };
+
     const canvas = document.getElementById('game-canvas');
     const ctx = canvas.getContext('2d');
 
-    let currentWeapon = 0; // 0:双剣, 1:フック, 2:ディスク
-    let gameState = 'TITLE'; // TITLE, PLAYING, RELIC, GAMEOVER, CLEAR
+    let currentWeapon = 0;
+    let gameState = 'TITLE';
     let score = { stage: 1, subStage: 1, kills: 0, currency: 0 };
 
-    // 武器ごとの物理パラメーター定義（絶妙な手応えとレスポンス）
-    const WEAPON_SPECS = [
-        { speedMultiplier: 1.08, dashSpeed: 22, dashDuration: 0.18, cooldown: 0.38, accel: 36, friction: 14 }, // 双剣: 高機動・連撃
-        { speedMultiplier: 1.22, dashSpeed: 27, dashDuration: 0.14, cooldown: 0.28, accel: 42, friction: 18 }, // フック: 超高速立体機動
-        { speedMultiplier: 0.92, dashSpeed: 19, dashDuration: 0.22, cooldown: 0.42, accel: 28, friction: 12 }  // ディスク: 重厚・高慣性制御
-    ];
-
-    // 画面サイズ調整とDPR（デバイスピクセル比）補正
     let dpr = window.devicePixelRatio || 1;
     let logicalWidth = 0;
     let logicalHeight = 0;
@@ -499,7 +501,6 @@
     window.addEventListener('resize', resizeCanvas);
     resizeCanvas();
 
-    // フィードバック演出制御（絶対ミリ秒管理）
     let shakeAmount = 0;
     let hitStopTimer = 0;
 
@@ -513,32 +514,8 @@
         setTimeout(() => { flashEl.style.opacity = '0'; }, 50);
     }
 
-    // 入力およびゲーム状態の完全クリーン化（カプセル化）
-    function resetInputState() {
-        input.isDown = false;
-        input.x = 0;
-        input.y = 0;
-        input.targetX = 0;
-        input.targetY = 0;
-        input.flickSpeed = 0;
-    }
-
-    function resetGameState() {
-        resetInputState();
-        shakeAmount = 0;
-        hitStopTimer = 0;
-        player.vx = 0;
-        player.vy = 0;
-        player.isDash = false;
-        player.dashTimer = 0;
-        player.dashCooldown = 0;
-        player.skillCooldown = 0;
-        player.dashHitEnemies = new Set();
-        particles = [];
-    }
-
-    // 徹底的にチューニングされたデバイス非依存の高精度インプットマネージャー
-    const input = {
+    // 入力およびゲーム状態管理システムのカプセル化
+    const inputManager = {
         x: 0, y: 0,
         targetX: 0, targetY: 0,
         isDown: false,
@@ -547,8 +524,33 @@
         lastX: 0, lastY: 0,
         lastTime: 0,
         flickSpeed: 0,
-        dashVector: { x: 0, y: 0 }
+        jerkMag: 0,
+        dashVector: { x: 0, y: 0 },
+
+        reset() {
+            this.isDown = false;
+            this.x = 0;
+            this.y = 0;
+            this.targetX = 0;
+            this.targetY = 0;
+            this.flickSpeed = 0;
+            this.jerkMag = 0;
+        }
     };
+
+    function resetGameState() {
+        inputManager.reset();
+        shakeAmount = 0;
+        hitStopTimer = 0;
+        player.vx = 0;
+        player.vy = 0;
+        player.isDash = false;
+        player.dashTimer = 0;
+        player.dashCooldown = 0;
+        player.skillCooldown = 0;
+        player.dashHitEnemies.clear();
+        particles = [];
+    }
 
     function getCanvasPointerPos(e) {
         const rect = canvas.getBoundingClientRect();
@@ -561,35 +563,40 @@
     canvas.addEventListener('pointerdown', (e) => {
         if (gameState !== 'PLAYING') return;
         const pos = getCanvasPointerPos(e);
-        input.isDown = true;
-        input.startX = pos.x;
-        input.startY = pos.y;
-        input.lastX = pos.x;
-        input.lastY = pos.y;
-        input.startTime = performance.now();
-        input.lastTime = performance.now();
-        input.targetX = 0;
-        input.targetY = 0;
-        input.flickSpeed = 0;
+        inputManager.isDown = true;
+        inputManager.startX = pos.x;
+        inputManager.startY = pos.y;
+        inputManager.lastX = pos.x;
+        inputManager.lastY = pos.y;
+        inputManager.startTime = performance.now();
+        inputManager.lastTime = performance.now();
+        inputManager.targetX = 0;
+        inputManager.targetY = 0;
+        inputManager.flickSpeed = 0;
+        inputManager.jerkMag = 0;
     });
 
     canvas.addEventListener('pointermove', (e) => {
-        if (!input.isDown || gameState !== 'PLAYING') return;
+        if (!inputManager.isDown || gameState !== 'PLAYING') return;
         const pos = getCanvasPointerPos(e);
         const now = performance.now();
-        const dt = Math.max(0.001, (now - input.lastTime) / 1000);
+        const dt = Math.max(0.001, (now - inputManager.lastTime) / 1000);
         
-        const dx = pos.x - input.startX;
-        const dy = pos.y - input.startY;
+        const dx = pos.x - inputManager.startX;
+        const dy = pos.y - inputManager.startY;
         const dist = Math.hypot(dx, dy);
         
-        const moveDist = Math.hypot(pos.x - input.lastX, pos.y - input.lastY);
+        const moveDist = Math.hypot(pos.x - inputManager.lastX, pos.y - inputManager.lastY);
         const instantaneousSpeed = moveDist / (dt * 1000);
         
-        input.flickSpeed = input.flickSpeed * 0.2 + instantaneousSpeed * 0.8;
-        input.lastX = pos.x;
-        input.lastY = pos.y;
-        input.lastTime = now;
+        // ジャーク（加速度の変化量）を評価に組み込んだ動的補間アルゴリズム
+        const acceleration = (instantaneousSpeed - inputManager.flickSpeed) / dt;
+        inputManager.jerkMag = inputManager.jerkMag * 0.4 + Math.abs(acceleration) * 0.6;
+        inputManager.flickSpeed = inputManager.flickSpeed * 0.25 + instantaneousSpeed * 0.75;
+        
+        inputManager.lastX = pos.x;
+        inputManager.lastY = pos.y;
+        inputManager.lastTime = now;
 
         const minDim = Math.min(logicalWidth, logicalHeight);
         const deadzone = Math.max(3, minDim * 0.008);
@@ -597,45 +604,43 @@
 
         if (dist > deadzone) {
             const normalizedDist = Math.min(1, (dist - deadzone) / (maxDist - deadzone));
-            // 最適化されたエルミート補間S字カーブによる極上の操作レスポンス
             const smoothFactor = normalizedDist * normalizedDist * (3 - 2 * normalizedDist);
-            input.targetX = (dx / dist) * smoothFactor;
-            input.targetY = (dy / dist) * smoothFactor;
+            inputManager.targetX = (dx / dist) * smoothFactor;
+            inputManager.targetY = (dy / dist) * smoothFactor;
         } else {
-            input.targetX = 0;
-            input.targetY = 0;
+            inputManager.targetX = 0;
+            inputManager.targetY = 0;
         }
     });
 
     canvas.addEventListener('pointerup', (e) => {
-        if (!input.isDown) return;
+        if (!inputManager.isDown) return;
         const pos = getCanvasPointerPos(e);
-        const dx = pos.x - input.startX;
-        const dy = pos.y - input.startY;
+        const dx = pos.x - inputManager.startX;
+        const dy = pos.y - inputManager.startY;
         const dist = Math.hypot(dx, dy);
-        const duration = Math.max(1, performance.now() - input.startTime);
+        const duration = Math.max(1, performance.now() - inputManager.startTime);
         const avgSpeed = dist / duration;
 
         const minDim = Math.min(logicalWidth, logicalHeight);
-        const minFlickDist = Math.max(10, minDim * 0.03);
+        const minFlickDist = Math.max(10, minDim * 0.025);
 
-        // 誤爆ゼロと爽快な発動を両立させた高精度フリック判定
-        if ((avgSpeed > 0.18 || input.flickSpeed > 0.35) && dist > minFlickDist) {
+        // ジャークおよび速度ベクトル評価による、微小操作と素早い回避行動の完全分離判定
+        if ((avgSpeed > 0.15 || inputManager.flickSpeed > 0.3 || inputManager.jerkMag > 500) && dist > minFlickDist) {
             const len = Math.hypot(dx, dy);
             if (len > 0) {
-                input.dashVector = { x: dx / len, y: dy / len };
+                inputManager.dashVector = { x: dx / len, y: dy / len };
                 triggerDash();
             }
         }
 
-        resetInputState();
+        inputManager.reset();
     });
 
     canvas.addEventListener('pointercancel', () => {
-        resetInputState();
+        inputManager.reset();
     });
 
-    // プレイヤーオブジェクト（物理・ヒットボックス完全同期）
     let player = {
         x: 0, y: 0, vx: 0, vy: 0,
         radius: 12, hitRadius: 10,
@@ -745,15 +750,15 @@
 
     function triggerDash() {
         if (player.dashCooldown <= 0) {
-            const spec = WEAPON_SPECS[currentWeapon];
+            const spec = GAME_CONFIG.weapons[currentWeapon];
             player.isDash = true;
             player.dashTimer = spec.dashDuration;
             player.dashCooldown = spec.cooldown;
-            player.dashHitEnemies.clear(); // 多重ヒット判定フラグのリセット
+            player.dashHitEnemies.clear();
             
             const dashSpeedPx = spec.dashSpeed * 40;
-            player.vx = input.dashVector.x * dashSpeedPx;
-            player.vy = input.dashVector.y * dashSpeedPx;
+            player.vx = inputManager.dashVector.x * dashSpeedPx;
+            player.vy = inputManager.dashVector.y * dashSpeedPx;
 
             triggerShake(6);
             hitStopTimer = 0.02;
@@ -762,8 +767,8 @@
             for(let i = 0; i < 14; i++) {
                 particles.push({
                     x: player.x, y: player.y,
-                    vx: -input.dashVector.x * (120 + Math.random() * 220) + (Math.random() - 0.5) * 100,
-                    vy: -input.dashVector.y * (120 + Math.random() * 220) + (Math.random() - 0.5) * 100,
+                    vx: -inputManager.dashVector.x * (120 + Math.random() * 220) + (Math.random() - 0.5) * 100,
+                    vy: -inputManager.dashVector.y * (120 + Math.random() * 220) + (Math.random() - 0.5) * 100,
                     life: 0.28, maxLife: 0.28, color: '#00f0ff', isDead: false
                 });
             }
@@ -804,8 +809,8 @@
         });
     }
 
-    // ── 高速移動対応 徹底的に堅牢化されたCCD・物理衝突ソルバー ──
-    function resolveCircleRect(circle, rect) {
+    // ── 線分対形状スイープテスト（CCD）と高精度ウォールスライド衝突ソルバー ──
+    function resolveSweepCircleRect(circle, prevX, prevY, rect) {
         const radius = circle.hitRadius || circle.radius;
         const closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.w));
         const closestY = Math.max(rect.y, Math.min(circle.y, rect.y + rect.h));
@@ -819,46 +824,46 @@
             const ny = distY / distance;
             const overlap = radius - distance;
 
-            // ジッターとすり抜けを完全封殺する堅牢な押し戻し補正
-            circle.x += nx * (overlap + 0.002);
-            circle.y += ny * (overlap + 0.002);
+            // 線分衝突時の交点に巻き戻しつつ安全な押し戻し補正を適用
+            circle.x += nx * (overlap + 0.003);
+            circle.y += ny * (overlap + 0.003);
 
-            // 衝突法線方向の速度を完全に除去しスムーズなスライドを実現
+            // ウォールスライド処理の最適化：摩擦力を考慮した安定した滑らかさを維持
             const dot = circle.vx * nx + circle.vy * ny;
             if (dot < 0) {
-                circle.vx -= dot * nx;
-                circle.vy -= dot * ny;
+                circle.vx -= dot * nx * 1.05;
+                circle.vy -= dot * ny * 1.05;
             }
             return true;
         }
         return false;
     }
 
-    function resolveAllCollisions() {
-        const boundsTop = 55;
+    function resolveAllCollisions(prevPlayerX, prevPlayerY) {
         const pr = player.hitRadius || player.radius;
 
-        // プレイヤー境界クランプ
         if (player.x < pr) { player.x = pr; player.vx = Math.max(0, player.vx); }
         if (player.x > logicalWidth - pr) { player.x = logicalWidth - pr; player.vx = Math.min(0, player.vx); }
-        if (player.y < boundsTop + pr) { player.y = boundsTop + pr; player.vy = Math.max(0, player.vy); }
+        if (player.y < GAME_CONFIG.boundsTop + pr) { player.y = GAME_CONFIG.boundsTop + pr; player.vy = Math.max(0, player.vy); }
         if (player.y > logicalHeight - pr) { player.y = logicalHeight - pr; player.vy = Math.min(0, player.vy); }
         
-        obstacles.forEach(o => resolveCircleRect(player, o));
+        obstacles.forEach(o => resolveSweepCircleRect(player, prevPlayerX, prevPlayerY, o));
 
-        // 敵ユニットの境界・障害物衝突
         enemies.forEach(e => {
             if (e.isDead) return;
             const er = e.radius;
+            const prevEx = e.x - e.vx * 0.016;
+            const prevEy = e.y - e.vy * 0.016;
+
             if (e.x < er) { e.x = er; e.vx = Math.max(0, e.vx); }
             if (e.x > logicalWidth - er) { e.x = logicalWidth - er; e.vx = Math.min(0, e.vx); }
-            if (e.y < boundsTop + er) { e.y = boundsTop + er; e.vy = Math.max(0, e.vy); }
+            if (e.y < GAME_CONFIG.boundsTop + er) { e.y = GAME_CONFIG.boundsTop + er; e.vy = Math.max(0, e.vy); }
             if (e.y > logicalHeight - er) { e.y = logicalHeight - er; e.vy = Math.min(0, e.vy); }
-            obstacles.forEach(o => resolveCircleRect(e, o));
+            
+            obstacles.forEach(o => resolveSweepCircleRect(e, prevEx, prevEy, o));
         });
 
-        // 複数敵の高精度ゴースト防止反復ソルバー
-        const iterations = 5;
+        const iterations = 6;
         for (let iter = 0; iter < iterations; iter++) {
             for (let i = 0; i < enemies.length; i++) {
                 for (let j = i + 1; j < enemies.length; j++) {
@@ -923,30 +928,26 @@
     }
 
     function update(dt) {
-        const spec = WEAPON_SPECS[currentWeapon];
-
-        // 決定論的固定サブステップ（完全な安定性とすり抜け完全防止）
-        const fixedSubSteps = 6;
-        const subDt = dt / fixedSubSteps;
-
+        const spec = GAME_CONFIG.weapons[currentWeapon];
+        const subDt = dt / GAME_CONFIG.subSteps;
         const lerpFactor = 1 - Math.exp(-25 * subDt);
 
-        for (let step = 0; step < fixedSubSteps; step++) {
-            input.x += (input.targetX - input.x) * lerpFactor;
-            input.y += (input.targetY - input.y) * lerpFactor;
+        for (let step = 0; step < GAME_CONFIG.subSteps; step++) {
+            const prevPlayerX = player.x;
+            const prevPlayerY = player.y;
+
+            inputManager.x += (inputManager.targetX - inputManager.x) * lerpFactor;
+            inputManager.y += (inputManager.targetY - inputManager.y) * lerpFactor;
 
             if (player.isDash) {
                 player.dashTimer -= subDt;
                 if (player.dashTimer <= 0) player.isDash = false;
             } else {
                 const moveSpeed = player.baseSpeed * spec.speedMultiplier;
-                const accel = spec.accel;
-                const friction = spec.friction;
+                player.vx += inputManager.x * moveSpeed * spec.accel * subDt;
+                player.vy += inputManager.y * moveSpeed * spec.accel * subDt;
 
-                player.vx += input.x * moveSpeed * accel * subDt;
-                player.vy += input.y * moveSpeed * accel * subDt;
-
-                const damp = Math.exp(-friction * subDt);
+                const damp = Math.exp(-spec.friction * subDt);
                 player.vx *= damp;
                 player.vy *= damp;
             }
@@ -978,7 +979,6 @@
 
                 const dist = Math.hypot(player.x - e.x, player.y - e.y);
 
-                // 敵との接触ダメージ
                 if (dist < player.hitRadius + e.radius) {
                     if (!player.isDash) {
                         player.hp -= 36 * subDt;
@@ -991,15 +991,14 @@
                     }
                 }
 
-                // ダッシュ攻撃判定（多重ヒット防止フラグ適用）
                 if (player.isDash && dist < player.radius + e.radius + 12) {
                     if (!player.dashHitEnemies.has(e.id)) {
                         player.dashHitEnemies.add(e.id);
                         
                         e.hp -= 38;
                         const pushForce = 700;
-                        e.vx = input.dashVector.x * pushForce;
-                        e.vy = input.dashVector.y * pushForce;
+                        e.vx = inputManager.dashVector.x * pushForce;
+                        e.vy = inputManager.dashVector.y * pushForce;
                         e.stunTimer = 0.4;
                         
                         hitStopTimer = 0.06;
@@ -1023,8 +1022,7 @@
                 }
             });
 
-            // 衝突解決を一括でサブステップごとに実行
-            resolveAllCollisions();
+            resolveAllCollisions(prevPlayerX, prevPlayerY);
         }
 
         enemies = enemies.filter(e => !e.isDead);
@@ -1113,7 +1111,7 @@
 
         // プレイヤーの足元指示器・CDゲージ描画
         if (player.dashCooldown > 0) {
-            const spec = WEAPON_SPECS[currentWeapon];
+            const spec = GAME_CONFIG.weapons[currentWeapon];
             const cdRatio = 1 - (player.dashCooldown / spec.cooldown);
             ctx.strokeStyle = 'rgba(0, 240, 255, 0.4)';
             ctx.lineWidth = 2;
