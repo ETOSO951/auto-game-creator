@@ -371,6 +371,43 @@
             pointer-events: none;
             transition: opacity 0.05s;
         }
+
+        /* スプリング＆バウンスアニメーション強化UI */
+        @keyframes card-appear {
+            0% { opacity: 0; transform: translateY(20px) scale(0.95); }
+            100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        .relic-card {
+            animation: card-appear 0.35s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .relic-card::after {
+            content: '';
+            position: absolute;
+            top: 0; left: -100%;
+            width: 100%; height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(0, 240, 255, 0.1), transparent);
+            transition: 0.5s;
+        }
+
+        .relic-card:hover::after {
+            left: 100%;
+        }
+
+        .weapon-btn {
+            transition: all 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        .weapon-btn:hover {
+            transform: translateY(-2px);
+        }
+
+        .btn-primary {
+            transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s;
+        }
     </style>
 </head>
 <body>
@@ -482,6 +519,84 @@
     let currentWeapon = 0;
     let gameState = 'TITLE';
     let score = { stage: 1, subStage: 1, kills: 0, currency: 0 };
+
+    // Web Audio API サウンドマネージャー
+    const audioManager = {
+        ctx: null,
+        init() {
+            if (!this.ctx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                if (AudioContext) this.ctx = new AudioContext();
+            }
+            if (this.ctx && this.ctx.state === 'suspended') {
+                this.ctx.resume();
+            }
+        },
+        playDash() {
+            if (!this.ctx) return;
+            try {
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(320, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(80, this.ctx.currentTime + 0.15);
+                gain.gain.setValueAtTime(0.3, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.15);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.15);
+            } catch(e){}
+        },
+        playHit() {
+            if (!this.ctx) return;
+            try {
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(180, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(40, this.ctx.currentTime + 0.1);
+                gain.gain.setValueAtTime(0.4, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.1);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.1);
+            } catch(e){}
+        },
+        playSkill() {
+            if (!this.ctx) return;
+            try {
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(220, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(880, this.ctx.currentTime + 0.3);
+                gain.gain.setValueAtTime(0.4, this.ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.01, this.ctx.currentTime + 0.3);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.3);
+            } catch(e){}
+        },
+        playSelect() {
+            if (!this.ctx) return;
+            try {
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(587.33, this.ctx.currentTime); // D5
+                osc.frequency.setValueAtTime(880, this.ctx.currentTime + 0.08); // A5
+                gain.gain.setValueAtTime(0.2, this.ctx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + 0.2);
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.2);
+            } catch(e){}
+        }
+    };
 
     let dpr = window.devicePixelRatio || 1;
     let logicalWidth = 0;
@@ -749,6 +864,7 @@
 
     function triggerDash() {
         if (player.dashCooldown <= 0) {
+            audioManager.playDash();
             const spec = GAME_CONFIG.weapons[currentWeapon];
             player.isDash = true;
             player.dashTimer = spec.dashDuration;
@@ -759,17 +875,21 @@
             player.vx = inputManager.dashVector.x * dashSpeedPx;
             player.vy = inputManager.dashVector.y * dashSpeedPx;
 
-            // ヒットストップ・スクリーンシェイクの最適化（より重みとキレのある演出曲線）
-            triggerShake(8.5);
-            hitStopTimer = 0.035;
+            triggerShake(9.5);
+            hitStopTimer = 0.04;
             triggerHitFlash();
 
-            for(let i = 0; i < 16; i++) {
+            // 鋭利なスパーク＆エナジーリングパーティクル
+            for(let i = 0; i < 22; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 100 + Math.random() * 300;
                 particles.push({
                     x: player.x, y: player.y,
-                    vx: -inputManager.dashVector.x * (140 + Math.random() * 240) + (Math.random() - 0.5) * 120,
-                    vy: -inputManager.dashVector.y * (140 + Math.random() * 240) + (Math.random() - 0.5) * 120,
-                    life: 0.32, maxLife: 0.32, color: '#00f0ff', isDead: false
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: 0.35, maxLife: 0.35,
+                    color: Math.random() > 0.3 ? '#00f0ff' : '#ffffff',
+                    type: 'spark', isDead: false
                 });
             }
         }
@@ -777,37 +897,40 @@
 
     function triggerSkill() {
         if (gameState !== 'PLAYING' || player.skillCooldown > 0) return;
+        audioManager.playSkill();
         
         player.skillCooldown = player.skillMaxCooldown;
-        triggerShake(18);
-        hitStopTimer = 0.12; // 臨場感を高める最適なヒットストップ
+        triggerShake(20);
+        hitStopTimer = 0.12;
         triggerHitFlash();
         
-        for(let i = 0; i < 32; i++) {
-            const angle = (Math.PI * 2 / 32) * i;
+        // 放射状リングウェーブ＆破片パーティクル
+        for(let i = 0; i < 40; i++) {
+            const angle = (Math.PI * 2 / 40) * i;
+            const speed = 300 + Math.random() * 250;
             particles.push({
                 x: player.x, y: player.y,
-                vx: Math.cos(angle) * 480, vy: Math.sin(angle) * 480,
-                life: 0.5, maxLife: 0.5, color: '#ffcc00', isDead: false
+                vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+                life: 0.6, maxLife: 0.6, color: '#ffcc00', type: 'ring', isDead: false
             });
         }
         
         enemies.forEach(e => {
             const dist = Math.hypot(e.x - player.x, e.y - player.y);
-            if (dist < 160) {
-                e.hp -= 32;
+            if (dist < 180) {
+                e.hp -= 35;
+                audioManager.playHit();
                 const pushAngle = Math.atan2(e.y - player.y, e.x - player.x);
-                e.vx += Math.cos(pushAngle) * 680;
-                e.vy += Math.sin(pushAngle) * 680;
-                e.stunTimer = 0.55;
+                e.vx += Math.cos(pushAngle) * 750;
+                e.vy += Math.sin(pushAngle) * 750;
+                e.stunTimer = 0.6;
                 if (e.hp <= 0) {
                     e.isDead = true;
                     score.kills++;
                     stageGoal.current++;
                     
-                    // 撃破時の追加演出インパクト
-                    triggerShake(12);
-                    hitStopTimer = 0.05;
+                    triggerShake(14);
+                    hitStopTimer = 0.06;
                 }
             }
         });
@@ -1063,11 +1186,13 @@
             ctx.translate(sx, sy);
         }
 
-        // 背景グリッド描画（論理サイズ基準）
-        ctx.strokeStyle = 'rgba(0, 240, 255, 0.05)';
+        // ネオンサイバー空間・重層グローグリッド描画
+        const timePulse = performance.now() * 0.002;
+        const gridAlpha = 0.04 + Math.sin(timePulse) * 0.015;
+        ctx.strokeStyle = `rgba(0, 240, 255, ${gridAlpha})`;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        const gridSize = 40;
+        const gridSize = 45;
         for (let x = 0; x < logicalWidth; x += gridSize) {
             ctx.moveTo(x, 0); ctx.lineTo(x, logicalHeight);
         }
@@ -1076,19 +1201,32 @@
         }
         ctx.stroke();
 
-        // 障害物描画
-        ctx.fillStyle = '#1a2a4a';
+        // 障害物の多層ブルーム・ネオン発光描画
+        ctx.shadowBlur = 12 * dpr;
+        ctx.shadowColor = '#00f0ff';
+        ctx.fillStyle = '#131b2e';
         ctx.strokeStyle = '#00f0ff';
         ctx.lineWidth = 2;
         obstacles.forEach(o => {
             ctx.fillRect(o.x, o.y, o.w, o.h);
             ctx.strokeRect(o.x, o.y, o.w, o.h);
         });
+        ctx.shadowBlur = 0;
 
-        // パーティクル描画
+        // パーティクル＆残像ゴースト描画
         particles.forEach(p => {
-            ctx.fillStyle = p.color;
-            ctx.fillRect(p.x, p.y, 3, 3);
+            if (p.type === 'ghost') {
+                const alpha = (p.life / p.maxLife) * 0.35;
+                ctx.strokeStyle = `rgba(0, 240, 255, ${alpha})`;
+                ctx.lineWidth = 1.5;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.radius * (p.life / p.maxLife), 0, Math.PI * 2);
+                ctx.stroke();
+            } else {
+                ctx.fillStyle = p.color;
+                const size = p.type === 'ring' ? 2 : 3;
+                ctx.fillRect(p.x, p.y, size, size);
+            }
         });
 
         // 敵描画
@@ -1186,6 +1324,7 @@
             card.className = 'relic-card';
             card.innerHTML = `<div class="relic-title">${relic.title}</div><div class="relic-desc">${relic.desc}</div>`;
             card.onclick = () => {
+                audioManager.playSelect();
                 relicScreen.classList.remove('active');
                 nextStage();
             };
