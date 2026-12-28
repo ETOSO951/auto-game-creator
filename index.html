@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SHIFT LABYRINTH</title>
+    <style>
+        :root {
+            --bg-color: #0b0f19;
+            --panel-color: #131b2e;
+            --cyan-glow: #00f0ff;
+            --blue-glow: #0077ff;
+            --red-glow: #ff3344;
+            --yellow-glow: #ffcc00;
+            --text-main: #e0f0ff;
+            --text-sub: #8a9bb8;
+        }
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            color: var(--text-main);
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+
+        #game-container {
+            width: 100%;
+            max-width: 480px;
+            height: 100%;
+            max-height: 850px;
+            background: radial-gradient(circle at center, #152238 0%, #080c14 100%);
+            position: relative;
+            box-shadow: 0 0 40px rgba(0, 240, 255, 0.15);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            border: 1px solid rgba(0, 240, 255, 0.2);
+        }
+
+        /* 画面共通レイアウト */
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            z-index: 10;
+            transition: opacity 0.3s ease;
+            background: rgba(11, 15, 25, 0.85);
+            backdrop-filter: blur(5px);
+        }
+
+        .screen.hidden {
+            opacity: 0;
+            pointer-events: none;
+            z-index: -1;
+        }
+
+        /* タイトル画面 */
+        #title-screen {
+            text-align: center;
+            justify-content: center;
+            align-items: center;
+            background: radial-gradient(circle at center, #1a2a4a 0%, #080c14 100%);
+        }
+
+        .game-title {
+            font-size: 2.2rem;
+            font-weight: 900;
+            letter-spacing: 2px;
+            color: #fff;
+            text-shadow: 0 0 10px var(--cyan-glow), 0 0 20px var(--blue-glow);
+            margin-bottom: 5px;
+        }
+
+        .game-tagline {
+            font-size: 0.85rem;
+            color: var(--text-sub);
+            margin-bottom: 40px;
+            max-width: 300px;
+            line-height: 1.4;
+        }
+
+        .weapon-select-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 10px;
+            width: 100%;
+            max-width: 320px;
+            margin-bottom: 30px;
+        }
+
+        .weapon-btn {
+            background: var(--panel-color);
+            border: 1px solid rgba(0, 240, 255, 0.3);
+            padding: 12px;
+            border-radius: 8px;
+            color: var(--text-main);
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .weapon-btn.selected {
+            border-color: var(--cyan-glow);
+            background: rgba(0, 240, 255, 0.15);
+            box-shadow: 0 0 15px rgba(0, 240, 255, 0.3);
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, var(--cyan-glow), var(--blue-glow));
+            color: #000;
+            border: none;
+            padding: 15px 40px;
+            font-size: 1.1rem;
+            font-weight: 900;
+            border-radius: 30px;
+            cursor: pointer;
+            box-shadow: 0 0 20px rgba(0, 240, 255, 0.5);
+            transition: transform 0.1s, box-shadow 0.1s;
+        }
+
+        .btn-primary:active {
+            transform: scale(0.95);
+        }
+
+        /* ゲームプレイUI (上部) */
+        #hud-top {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 10%;
+            padding: 10px 15px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: linear-gradient(to bottom, rgba(11,15,25,0.9), transparent);
+            z-index: 5;
+            font-size: 0.9rem;
+        }
+
+        .hud-group {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .hp-bar-container {
+            width: 100px;
+            height: 8px;
+            background: rgba(255,255,255,0.1);
+            border-radius: 4px;
+            overflow: hidden;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+
+        #hp-fill {
+            width: 100%;
+            height: 100%;
+            background: var(--cyan-glow);
+            box-shadow: 0 0 8px var(--cyan-glow);
+            transition: width 0.2s;
+        }
+
+        /* キャンバス */
+        #game-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        /* ゲームプレイUI (下部操作エリア) */
+        #hud-bottom {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            height: 15%;
+            padding: 10px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: linear-gradient(to top, rgba(11,15,25,0.9), transparent);
+            z-index: 5;
+            pointer-events: none;
+        }
+
+        .control-hint {
+            font-size: 0.75rem;
+            color: var(--text-sub);
+            background: rgba(0,0,0,0.4);
+            padding: 5px 10px;
+            border-radius: 4px;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+
+        #skill-btn {
+            pointer-events: auto;
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            background: rgba(0, 240, 255, 0.2);
+            border: 2px solid var(--cyan-glow);
+            color: var(--cyan-glow);
+            font-weight: bold;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            box-shadow: 0 0 15px rgba(0, 240, 255, 0.3);
+            cursor: pointer;
+            transition: background 0.1s;
+        }
+
+        #skill-btn:active {
+            background: rgba(0, 240, 255, 0.5);
+        }
+
+        /* レリック選択画面 / ルート分岐画面オーバーレイ */
+        .overlay-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(11, 15, 25, 0.9);
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s;
+        }
+
+        .overlay-screen.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .card-container {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            width: 100%;
+            max-width: 340px;
+            margin: 20px 0;
+        }
+
+        .relic-card {
+            background: var(--panel-color);
+            border: 1px solid rgba(0, 240, 255, 0.4);
+            padding: 15px;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+        }
+
+        .relic-card:hover {
+            border-color: var(--cyan-glow);
+            transform: translateY(-2px);
+            box-shadow: 0 0 15px rgba(0, 240, 255, 0.3);
+        }
+
+        .relic-title {
+            font-size: 1rem;
+            font-weight: bold;
+            color: var(--cyan-glow);
+            margin-bottom: 5px;
+        }
+
+        .relic-desc {
+            font-size: 0.8rem;
+            color: var(--text-sub);
+        }
+
+        /* ゲームオーバー・リザルト画面 */
+        #end-screen {
+            text-align: center;
+            justify-content: center;
+            align-items: center;
+            background: rgba(8, 12, 20, 0.95);
+        }
+
+        .score-board {
+            background: var(--panel-color);
+            border: 1px solid rgba(255, 51, 68, 0.4);
+            padding: 20px;
+            border-radius: 12px;
+            width: 100%;
+            max-width: 320px;
+            margin: 20px 0;
+            box-shadow: 0 0 20px rgba(255, 51, 68, 0.15);
+        }
+
+        .score-item {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            font-size: 0.9rem;
+        }
+
+        .score-item:last-child {
+            margin-bottom: 0;
+        }
+
+        /* ヒットストップ・エフェクト用 */
+        .hit-flash {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(255, 255, 255, 0.15);
+            z-index: 15;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.05s;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="hit-flash" id="hit-flash"></div>
+
+    <!-- スタート画面 -->
+    <div id="title-screen" class="screen">
+        <div>
+            <div style="color: var(--cyan-glow); font-size: 0.8rem; letter-spacing: 4px; margin-bottom: 5px;">ROGUELIKE ACTION</div>
+            <h1 class="game-title">SHIFT<br>LABYRINTH</h1>
+            <p class="game-tagline">地形とルールが毎ステージ激変する、視認性抜群のステージクリア型ローグライク</p>
+        </div>
+
+        <div class="weapon-select-grid">
+            <div class="weapon-btn selected" onclick="selectWeapon(0)">
+                <span>⚔️ 双剣『ツイン・ファング』</span>
+                <span style="font-size:0.75rem; color:var(--cyan-glow);">高速近接</span>
+            </div>
+            <div class="weapon-btn" onclick="selectWeapon(1)">
+                <span>🪝 チェーンフック</span>
+                <span style="font-size:0.75rem; color:var(--cyan-glow);">立体機動</span>
+            </div>
+            <div class="weapon-btn" onclick="selectWeapon(2)">
+                <span>💿 リコシェ・ディスク</span>
+                <span style="font-size:0.75rem; color:var(--cyan-glow);">壁反射</span>
+            </div>
+        </div>
+
+        <button class="btn-primary" onclick="startGame()">出撃する</button>
+    </div>
+
+    <!-- ゲームプレイ画面 -->
+    <div id="game-screen" class="screen hidden" style="padding: 0; background: transparent;">
+        <!-- 上部HUD -->
+        <div id="hud-top">
+            <div class="hud-group">
+                <div>HP</div>
+                <div class="hp-bar-container">
+                    <div id="hp-fill"></div>
+                </div>
+            </div>
+            <div id="stage-counter" style="font-weight: bold; color: var(--yellow-glow);">STAGE 1-1</div>
+            <div id="clear-condition" style="font-size: 0.8rem; color: var(--text-sub);">殲滅: 0/4</div>
+        </div>
+
+        <!-- キャンバス -->
+        <canvas id="game-canvas"></canvas>
+
+        <!-- 下部操作HUD -->
+        <div id="hud-bottom">
+            <div class="control-hint">ドラッグ: 移動 / フリック: ダッシュ</div>
+            <div id="skill-btn" onclick="triggerSkill()">SKILL</div>
+        </div>
+    </div>
+
+    <!-- レリック選択画面 -->
+    <div id="relic-screen" class="overlay-screen">
+        <h2 style="color: var(--cyan-glow); margin-bottom: 5px;">シナジー・レリック選択</h2>
+        <p style="font-size: 0.8rem; color: var(--text-sub); text-align: center;">ビルドの化学反応を起こすカードを1枚選択</p>
+        <div class="card-container" id="relic-cards">
+            <!-- 動的生成 -->
+        </div>
+    </div>
+
+    <!-- ゲームオーバー/リザルト画面 -->
+    <div id="end-screen" class="screen hidden">
+        <h2 id="end-title" style="color: var(--red-glow); font-size: 1.8rem; margin-bottom: 10px;">MISSION FAILED</h2>
+        <p id="end-subtitle" style="font-size: 0.85rem; color: var(--text-sub);">戦場に散りました。再構築を行います。</p>
+        
+        <div class="score-board">
+            <div class="score-item">
+                <span style="color: var(--text-sub);">到達ステージ</span>
+                <span id="score-stage" style="font-weight: bold;">1-1</span>
+            </div>
+            <div class="score-item">
+                <span style="color: var(--text-sub);">撃破した敵</span>
+                <span id="score-kills" style="font-weight: bold;">0 体</span>
+            </div>
+            <div class="score-item">
+                <span style="color: var(--text-sub);">獲得シフト片</span>
+                <span id="score-currency" style="font-weight: bold; color: var(--yellow-glow);">0</span>
+            </div>
+        </div>
+
+        <button class="btn-primary" onclick="returnToTitle()">タイトルに戻る</button>
+    </div>
+</div>
+
+<script>
+    /* --- ゲームエンジン・ロジック --- */
+    const canvas = document.getElementById('game-canvas');
+    const ctx = canvas.getContext('2d');
+
+    let currentWeapon = 0; // 0:双剣, 1:フック, 2:ディスク
+    let gameState = 'TITLE'; // TITLE, PLAYING, RELIC, GAMEOVER, CLEAR
+    let score = { stage: 1, subStage: 1, kills: 0, currency: 0 };
+
+    // 画面サイズ調整
+    function resizeCanvas() {
+        const container = document.getElementById('game-container');
+        canvas.width = container.clientWidth;
+        canvas.height = container.clientHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // 入力管理
+    const input = {
+        x: 0, y: 0,
+        isDown: false,
+        startX: 0, startY: 0,
+        dashVector: { x: 0, y: 0 }
+    };
+
+    canvas.addEventListener('pointerdown', (e) => {
+        input.isDown = true;
+        input.startX = e.clientX;
+        input.startY = e.clientY;
+        updateInputPos(e);
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+        if (input.isDown) {
+            updateInputPos(e);
+        }
+    });
+
+    canvas.addEventListener('pointerup', (e) => {
+        if (input.isDown) {
+            // フリック判定（ダッシュ）
+            const dx = e.clientX - input.startX;
+            const dy = e.clientY - input.startY;
+            const dist = Math.hypot(dx, dy);
+            if (dist > 30) {
+                input.dashVector = { x: dx / dist, y: dy / dist };
+                triggerDash();
+            }
+        }
+        input.isDown = false;
+        input.x = 0;
+        input.y = 0;
+    });
+
+    function updateInputPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        const centerX = rect.width / 2;
+        const centerY = rect.height - 100; // 下部バー付近を基準
+        input.x = (e.clientX - rect.left - centerX) / 50;
+        input.y = (e.clientY - rect.top - centerY) / 50;
+        const len = Math.hypot(input.x, input.y);
+        if (len > 1) {
+            input.x /= len;
+            input.y /= len;
+        }
+    }
+
+    // ゲームオブジェクト
+    let player = {
+        x: 0, y: 0, radius: 12, speed: 4,
+        hp: 100, maxHp: 100,
+        isDash: false, dashTimer: 0,
+        dashCooldown: 0
+    };
+
+    let enemies = [];
+    let obstacles = [];
+    let particles = [];
+    let stageGoal = { type: 'KILL_ALL', target: 4, current: 0 };
+
+    function selectWeapon(index) {
+        currentWeapon = index;
+        document.querySelectorAll('.weapon-btn').forEach((btn, i) => {
+            btn.classList.toggle('selected', i === index);
+        });
+    }
+
+    function startGame() {
+        document.getElementById('title-screen').classList.add('hidden');
+        document.getElementById('game-screen').classList.remove('hidden');
+        gameState = 'PLAYING';
+        score = { stage: 1, subStage: 1, kills: 0, currency: 0 };
+        initStage();
+    }
+
+    function initStage() {
+        player.x = canvas.width / 2;
+        player.y = canvas.height / 2 + 100;
+        player.hp = player.maxHp;
+
+        // 敵の生成（数ではなく物理干渉を活かす3〜6体制限）
+        enemies = [];
+        const enemyCount = 3 + Math.floor(Math.random() * 2);
+        for (let i = 0; i < enemyCount; i++) {
+            enemies.push({
+                x: canvas.width / 2 + (Math.random() - 0.5) * 200,
+                y: canvas.height / 2 - 150 + (Math.random() - 0.5) * 100,
+                radius: 14,
+                type: Math.random() > 0.5 ? 'LANCER' : 'SNIPER',
+                vx: 0, vy: 0,
+                hp: 30, maxHp: 30,
+                stunTimer: 0
+            });
+        }
+
+        // 障害物（反発バンパー壁、クラック床など）
+        obstacles = [
+            { x: canvas.width / 2 - 100, y: canvas.height / 2 - 50, w: 200, h: 15, type: 'WALL' }
+        ];
+
+        stageGoal = { type: 'KILL_ALL', target: enemies.length, current: 0 };
+        updateHUD();
+    }
+
+    function triggerDash() {
+        if (player.dashCooldown <= 0) {
+            player.isDash = true;
+            player.dashTimer = 10; // 10フレーム無敵ダッシュ
+            player.dashCooldown = 30;
+            // エフェクト生成
+            for(let i=0; i<8; i++) {
+                particles.push({
+                    x: player.x, y: player.y,
+                    vx: -input.dashVector.x * Math.random() * 5,
+                    vy: -input.dashVector.y * Math.random() * 5,
+                    life: 20, color: '#00f0ff'
+                });
+            }
+        }
+    }
+
+    function triggerSkill() {
+        if (gameState !== 'PLAYING') return;
+        // 必殺スキル発動（全方位衝撃波）
+        for(let i=0; i<20; i++) {
+            const angle = (Math.PI * 2 / 20) * i;
+            particles.push({
+                x: player.x, y: player.y,
+                vx: Math.cos(angle) * 6, vy: Math.sin(angle) * 6,
+                life: 30, color: '#ffcc00'
+            });
+        }
+        // 画面内の敵にダメージ
+        enemies.forEach(e => {
+            const dist = Math.hypot(e.x - player.x, e.y - player.y);
+            if (dist < 120) {
+                e.hp -= 25;
+                e.vx += (e.x - player.x) * 0.2;
+                e.vy += (e.y - player.y) * 0.2;
+            }
+        });
+        checkStageClear();
+    }
+
+    // メインゲームループ
+    let lastTime = 0;
+    function gameLoop(timestamp) {
+        if (!lastTime) lastTime = timestamp;
+        const dt = timestamp - lastTime;
+        lastTime = timestamp;
+
+        if (gameState === 'PLAYING') {
+            update();
+            render();
+        }
+        requestAnimationFrame(gameLoop);
+    }
+
+    function update() {
+        // プレイヤームーブメント
+        if (player.isDash) {
+            player.x += input.dashVector.x * 12;
+            player.y += input.dashVector.y * 12;
+            player.dashTimer--;
+            if (player.dashTimer <= 0) player.isDash = false;
+        } else {
+            player.x += input.x * player.speed;
+            player.y += input.y * player.speed;
+        }
+
+        // 画面外制御
+        player.x = Math.max(20, Math.min(canvas.width - 20, player.x));
+        player.y = Math.max(80, Math.min(canvas.height - 80, player.y));
+
+        if (player.dashCooldown > 0) player.dashCooldown--;
+
+        // 敵の更新と物理干渉
+        enemies.forEach((e, index) => {
+            if (e.stunTimer > 0) {
+                e.stunTimer--;
+            } else {
+                // プレイヤーへ緩やかに追尾
+                const angle = Math.atan2(player.y - e.y, player.x - e.x);
+                e.vx += Math.cos(angle) * 0.1;
+                e.vy += Math.sin(angle) * 0.1;
+            }
+
+            e.vx *= 0.9;
+            e.vy *= 0.9;
+            e.x += e.vx;
+            e.y += e.vy;
+
+            // プレイヤーとの接触判定
+            const dist = Math.hypot(player.x - e.x, player.y - e.y);
+            if (dist < player.radius + e.radius && !player.isDash) {
+                player.hp -= 1;
+                if (player.hp <= 0) {
+                    gameOver();
+                }
+            }
+
+            // 敵同士の衝突（物理干渉 / フレンドリーファイアの基礎）
+            enemies.forEach((other, oIndex) => {
+                if (index !== oIndex) {
+                    const od = Math.hypot(e.x - other.x, e.y - other.y);
+                    if (od < e.radius + other.radius) {
+                        e.vx -= (other.x - e.x) * 0.1;
+                        e.vy -= (other.y - e.y) * 0.1;
+                    }
+                }
+            });
+
+            // ダッシュでの敵撃破判定
+            if (player.isDash && dist < player.radius + e.radius + 10) {
+                e.hp -= 30;
+                e.vx += input.dashVector.x * 15;
+                e.vy += input.dashVector.y * 15;
+                e.stunTimer = 30;
+            }
+
+            if (e.hp <= 0) {
+                enemies.splice(index, 1);
+                score.kills++;
+                stageGoal.current++;
+                checkStageClear();
+            }
+        });
+
+        // パーティクル更新
+        particles.forEach((p, index) => {
+            p.x += p.vx;
+            p.y += p.vy;
+            p.life--;
+            if (p.life <= 0) particles.splice(index, 1);
+        });
+
+        updateHUD();
+    }
+
+    function render() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // 背景グリッド描画（視認性のためのダークトーン）
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.05)';
+        ctx.lineWidth = 1;
+        const gridSize = 40;
+        for (let x = 0; x < canvas.width; x += gridSize) {
+            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+        }
+        for (let y = 0; y < canvas.height; y += gridSize) {
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+        }
+
+        // 障害物描画
+        obstacles.forEach(o => {
+            ctx.fillStyle = '#1a2a4a';
+            ctx.strokeStyle = '#00f0ff';
+            ctx.lineWidth = 2;
+            ctx.fillRect(o.x, o.y, o.w, o.h);
+            ctx.strokeRect(o.x, o.y, o.w, o.h);
+        });
+
+        // 敵描画（幾何学シルエット・4色ルール準拠）
+        enemies.forEach(e => {
+            ctx.fillStyle = e.stunTimer > 0 ? '#ffcc00' : '#ff3344';
+            ctx.beginPath();
+            if (e.type === 'LANCER') {
+                // 三角錐
+                ctx.moveTo(e.x, e.y - e.radius);
+                ctx.lineTo(e.x + e.radius, e.y + e.radius);
+                ctx.lineTo(e.x - e.radius, e.y + e.radius);
+            } else {
+                // 菱形
+                ctx.moveTo(e.x, e.y - e.radius);
+                ctx.lineTo(e.x + e.radius, e.y);
+                ctx.lineTo(e.x, e.y + e.radius);
+                ctx.lineTo(e.x - e.radius, e.y);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = '#ff3344';
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+        });
+
+        // プレイヤー描画（寒色系・ダイエジェティックUI足元リング）
+        ctx.strokeStyle = player.isDash ? '#ffffff' : '#00f0ff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.radius + (player.dashCooldown <= 0 ? 6 : 2), 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = '#00f0ff';
+        ctx.beginPath();
+        ctx.arc(player.x, player.y, player.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // パーティクル描画
+        particles.forEach(p => {
+            ctx.fillStyle = p.color;
+            ctx.fillRect(p.x, p.y, 3, 3);
+        });
+    }
+
+    function updateHUD() {
+        document.getElementById('hp-fill').style.width = `${(player.hp / player.maxHp) * 100}%`;
+        document.getElementById('stage-counter').innerText = `STAGE ${score.stage}-${score.subStage}`;
+        document.getElementById('clear-condition').innerText = `殲滅: ${stageGoal.current}/${stageGoal.target}`;
+    }
+
+    function checkStageClear() {
+        if (stageGoal.current >= stageGoal.target) {
+            gameState = 'RELIC';
+            showRelicSelection();
+        }
+    }
+
+    function showRelicSelection() {
+        const relicScreen = document.getElementById('relic-screen');
+        const container = document.getElementById('relic-cards');
+        container.innerHTML = '';
+
+        const relicPool = [
+            { title: '残像スプリント', desc: 'ダッシュ軌道に残像を生成し、自動斬撃を行う。' },
+            { title: '壁蹴り流星剣', desc: '壁衝突後の斬撃が強力な衝撃波に変化する。' },
+            { title: 'ドミノ誘爆地雷', desc: '撃破時の爆発が周囲の敵に連鎖する。' }
+        ];
+
+        relicPool.forEach(relic => {
+            const card = document.createElement('div');
+            card.className = 'relic-card';
+            card.innerHTML = `<div class="relic-title">${relic.title}</div><div class="relic-desc">${relic.desc}</div>`;
+            card.onclick = () => {
+                relicScreen.classList.remove('active');
+                nextStage();
+            };
+            container.appendChild(card);
+        });
+
+        relicScreen.classList.add('active');
+    }
+
+    function nextStage() {
+        score.subStage++;
+        if (score.subStage > 3) {
+            score.subStage = 1;
+            score.stage++;
+        }
+        score.currency += 100;
+        gameState = 'PLAYING';
+        initStage();
+    }
+
+    function gameOver() {
+        gameState = 'GAMEOVER';
+        document.getElementById('game-screen').classList.add('hidden');
+        document.getElementById('end-screen').classList.remove('hidden');
+        document.getElementById('score-stage').innerText = `${score.stage}-${score.subStage}`;
+        document.getElementById('score-kills').innerText = `${score.kills} 体`;
+        document.getElementById('score-currency').innerText = score.currency;
+    }
+
+    function returnToTitle() {
+        document.getElementById('end-screen').classList.add('hidden');
+        document.getElementById('title-screen').classList.remove('hidden');
+        gameState = 'TITLE';
+    }
+
+    // 初回ループ起動
+    requestAnimationFrame(gameLoop);
+</script>
+
+</body>
+</html>
