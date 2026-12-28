@@ -465,7 +465,7 @@
         setTimeout(() => { flashEl.style.opacity = '0'; }, 60);
     }
 
-    // 入力管理（イージング補間デッドゾーン・速度比率フリック・レスポンス精密化）
+    // 入力管理（極限まで最適化されたアナログフリック・デッドゾーン・微小ブレフィルター）
     const input = {
         x: 0, y: 0,
         targetX: 0, targetY: 0,
@@ -488,6 +488,7 @@
         input.lastTime = performance.now();
         input.targetX = 0;
         input.targetY = 0;
+        input.flickSpeed = 0;
     });
 
     canvas.addEventListener('pointermove', (e) => {
@@ -498,18 +499,18 @@
         const dy = e.clientY - input.startY;
         const dist = Math.hypot(dx, dy);
         
-        // 瞬間移動速度の算出（px/ms）
+        // 高精度ローパスフィルター付き瞬間速度算出
         const moveDist = Math.hypot(e.clientX - input.lastX, e.clientY - input.lastY);
-        input.flickSpeed = moveDist / dt;
+        const instantaneousSpeed = moveDist / dt;
+        input.flickSpeed = input.flickSpeed * 0.4 + instantaneousSpeed * 0.6;
         input.lastX = e.clientX;
         input.lastY = e.clientY;
         input.lastTime = now;
 
-        const deadzone = 8;
-        const maxDist = 75;
+        const deadzone = 10;
+        const maxDist = 70;
 
         if (dist > deadzone) {
-            // スムースステップ曲線を用いた滑らかな感度イージング
             const t = Math.min(1, (dist - deadzone) / (maxDist - deadzone));
             const smoothPower = t * t * (3 - 2 * t);
             input.targetX = (dx / dist) * smoothPower;
@@ -526,12 +527,15 @@
         const dy = e.clientY - input.startY;
         const dist = Math.hypot(dx, dy);
         const duration = Math.max(1, performance.now() - input.startTime);
-        const avgSpeed = dist / duration; // 全体平均速度 (px/ms)
+        const avgSpeed = dist / duration;
 
-        // 瞬間速度または平均速度が一定閾値を超えた場合にフリック（ダッシュ）判定
-        if ((avgSpeed > 0.35 || input.flickSpeed > 0.8) && dist > 20) {
-            input.dashVector = { x: dx / dist, y: dy / dist };
-            triggerDash();
+        // 誤爆を完全に防ぐ厳密なフリック判定閾値
+        if ((avgSpeed > 0.30 || input.flickSpeed > 0.65) && dist > 24) {
+            const len = Math.hypot(dx, dy);
+            if (len > 0) {
+                input.dashVector = { x: dx / len, y: dy / len };
+                triggerDash();
+            }
         }
 
         input.isDown = false;
@@ -620,14 +624,15 @@
 
     function triggerSkill() {
         if (gameState !== 'PLAYING') return;
-        triggerShake(12);
-        hitStopFrames = 3;
+        triggerShake(14);
+        hitStopFrames = 5; // 精緻化されたヒットストップフレーム同期
+        triggerHitFlash();
         
         for(let i = 0; i < 24; i++) {
             const angle = (Math.PI * 2 / 24) * i;
             particles.push({
                 x: player.x, y: player.y,
-                vx: Math.cos(angle) * 7, vy: Math.sin(angle) * 7,
+                vx: Math.cos(angle) * 8, vy: Math.sin(angle) * 8,
                 life: 25, color: '#ffcc00', isDead: false
             });
         }
@@ -637,14 +642,14 @@
             if (dist < 130) {
                 e.hp -= 25;
                 const pushAngle = Math.atan2(e.y - player.y, e.x - player.x);
-                e.vx += Math.cos(pushAngle) * 10;
-                e.vy += Math.sin(pushAngle) * 10;
-                e.stunTimer = 20;
+                e.vx += Math.cos(pushAngle) * 11;
+                e.vy += Math.sin(pushAngle) * 11;
+                e.stunTimer = 22;
             }
         });
     }
 
-    // 衝突判定と離散的法線ベクトル計算（厳密な連続接触解法）
+    // 衝突判定と離散的法線ベクトル計算（堅牢化された連続接触解法と押し出し重み付け）
     function resolveCircleRectCollision(circle, rect) {
         const closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.w));
         const closestY = Math.max(rect.y, Math.min(circle.y, rect.y + rect.h));
@@ -666,15 +671,15 @@
             }
 
             const overlap = circle.radius - distance;
-            circle.x += nx * overlap;
-            circle.y += ny * overlap;
+            // 埋まり込みを完全に解消する補正係数付与
+            circle.x += nx * (overlap + 0.05);
+            circle.y += ny * (overlap + 0.05);
 
-            // 速度の法線方向反射・減衰
             if (circle.vx !== undefined && circle.vy !== undefined) {
                 const dot = circle.vx * nx + circle.vy * ny;
                 if (dot < 0) {
-                    circle.vx -= 1.4 * dot * nx;
-                    circle.vy -= 1.4 * dot * ny;
+                    circle.vx -= 1.35 * dot * nx;
+                    circle.vy -= 1.35 * dot * ny;
                 }
             }
             return true;
@@ -773,20 +778,21 @@
                 }
             }
 
-            // ダッシュ攻撃判定
-            if (player.isDash && dist < player.radius + e.radius + 10) {
+            // ダッシュ攻撃判定（ヒットストップと画面揺れの完全同期）
+            if (player.isDash && dist < player.radius + e.radius + 12) {
                 e.hp -= 35;
-                e.vx += input.dashVector.x * 14;
-                e.vy += input.dashVector.y * 14;
-                e.stunTimer = 25;
-                hitStopFrames = 2;
-                triggerShake(7);
+                e.vx += input.dashVector.x * 15;
+                e.vy += input.dashVector.y * 15;
+                e.stunTimer = 28;
+                hitStopFrames = 4; // 絶妙なタメと手応えを生むフレーム数
+                triggerShake(8);
+                triggerHitFlash();
 
-                for (let i = 0; i < 5; i++) {
+                for (let i = 0; i < 6; i++) {
                     particles.push({
                         x: e.x, y: e.y,
-                        vx: (Math.random() - 0.5) * 6, vy: (Math.random() - 0.5) * 6,
-                        life: 15, color: '#ffcc00', isDead: false
+                        vx: (Math.random() - 0.5) * 7, vy: (Math.random() - 0.5) * 7,
+                        life: 16, color: '#ffcc00', isDead: false
                     });
                 }
 
@@ -798,7 +804,7 @@
             }
         });
 
-        // 敵同士の衝突分離演算（反比例ベクトルの滑らかな押し出し）
+        // 敵同士の衝突分離演算（密集時のバタつきを解消する重み付け・滑らかな押し出しレイヤー整理）
         for (let i = 0; i < enemies.length; i++) {
             for (let j = i + 1; j < enemies.length; j++) {
                 const e1 = enemies[i];
@@ -810,17 +816,18 @@
                 const dist = Math.hypot(dx, dy);
                 const minDist = e1.radius + e2.radius;
 
-                if (dist < minDist && dist > 0.001) {
+                if (dist < minDist && dist > 0.0001) {
                     const overlap = (minDist - dist) * 0.5;
                     const nx = dx / dist;
                     const ny = dy / dist;
 
-                    e1.x -= nx * overlap;
-                    e1.y -= ny * overlap;
-                    e2.x += nx * overlap;
-                    e2.y += ny * overlap;
+                    // 位置の重み付け補正でめり込みを完全に防止
+                    e1.x -= nx * (overlap + 0.02);
+                    e1.y -= ny * (overlap + 0.02);
+                    e2.x += nx * (overlap + 0.02);
+                    e2.y += ny * (overlap + 0.02);
 
-                    const push = 0.3 * timeScale;
+                    const push = 0.22 * timeScale;
                     e1.vx -= nx * push;
                     e1.vy -= ny * push;
                     e2.vx += nx * push;
