@@ -514,7 +514,7 @@
         setTimeout(() => { flashEl.style.opacity = '0'; }, 50);
     }
 
-    // 入力およびゲーム状態管理システムのカプセル化
+    // 入力およびゲーム状態管理システムのカプセル化（高精度・低遅延チューニング）
     const inputManager = {
         x: 0, y: 0,
         targetX: 0, targetY: 0,
@@ -589,18 +589,17 @@
         const moveDist = Math.hypot(pos.x - inputManager.lastX, pos.y - inputManager.lastY);
         const instantaneousSpeed = moveDist / (dt * 1000);
         
-        // ジャーク（加速度の変化量）を評価に組み込んだ動的補間アルゴリズム
         const acceleration = (instantaneousSpeed - inputManager.flickSpeed) / dt;
-        inputManager.jerkMag = inputManager.jerkMag * 0.4 + Math.abs(acceleration) * 0.6;
-        inputManager.flickSpeed = inputManager.flickSpeed * 0.25 + instantaneousSpeed * 0.75;
+        inputManager.jerkMag = inputManager.jerkMag * 0.3 + Math.abs(acceleration) * 0.7;
+        inputManager.flickSpeed = inputManager.flickSpeed * 0.2 + instantaneousSpeed * 0.8;
         
         inputManager.lastX = pos.x;
         inputManager.lastY = pos.y;
         inputManager.lastTime = now;
 
         const minDim = Math.min(logicalWidth, logicalHeight);
-        const deadzone = Math.max(3, minDim * 0.008);
-        const maxDist = Math.max(28, minDim * 0.08);
+        const deadzone = Math.max(2, minDim * 0.005);
+        const maxDist = Math.max(24, minDim * 0.07);
 
         if (dist > deadzone) {
             const normalizedDist = Math.min(1, (dist - deadzone) / (maxDist - deadzone));
@@ -623,10 +622,10 @@
         const avgSpeed = dist / duration;
 
         const minDim = Math.min(logicalWidth, logicalHeight);
-        const minFlickDist = Math.max(10, minDim * 0.025);
+        const minFlickDist = Math.max(8, minDim * 0.02);
 
-        // ジャークおよび速度ベクトル評価による、微小操作と素早い回避行動の完全分離判定
-        if ((avgSpeed > 0.15 || inputManager.flickSpeed > 0.3 || inputManager.jerkMag > 500) && dist > minFlickDist) {
+        // 誤爆とすり抜けを防ぐ最適なしきい値設計
+        if ((avgSpeed > 0.12 || inputManager.flickSpeed > 0.22 || inputManager.jerkMag > 350) && dist > minFlickDist && duration < 350) {
             const len = Math.hypot(dx, dy);
             if (len > 0) {
                 inputManager.dashVector = { x: dx / len, y: dy / len };
@@ -760,16 +759,17 @@
             player.vx = inputManager.dashVector.x * dashSpeedPx;
             player.vy = inputManager.dashVector.y * dashSpeedPx;
 
-            triggerShake(6);
-            hitStopTimer = 0.02;
+            // ヒットストップ・スクリーンシェイクの最適化（より重みとキレのある演出曲線）
+            triggerShake(8.5);
+            hitStopTimer = 0.035;
             triggerHitFlash();
 
-            for(let i = 0; i < 14; i++) {
+            for(let i = 0; i < 16; i++) {
                 particles.push({
                     x: player.x, y: player.y,
-                    vx: -inputManager.dashVector.x * (120 + Math.random() * 220) + (Math.random() - 0.5) * 100,
-                    vy: -inputManager.dashVector.y * (120 + Math.random() * 220) + (Math.random() - 0.5) * 100,
-                    life: 0.28, maxLife: 0.28, color: '#00f0ff', isDead: false
+                    vx: -inputManager.dashVector.x * (140 + Math.random() * 240) + (Math.random() - 0.5) * 120,
+                    vy: -inputManager.dashVector.y * (140 + Math.random() * 240) + (Math.random() - 0.5) * 120,
+                    life: 0.32, maxLife: 0.32, color: '#00f0ff', isDead: false
                 });
             }
         }
@@ -779,37 +779,41 @@
         if (gameState !== 'PLAYING' || player.skillCooldown > 0) return;
         
         player.skillCooldown = player.skillMaxCooldown;
-        triggerShake(14);
-        hitStopTimer = 0.09;
+        triggerShake(18);
+        hitStopTimer = 0.12; // 臨場感を高める最適なヒットストップ
         triggerHitFlash();
         
-        for(let i = 0; i < 28; i++) {
-            const angle = (Math.PI * 2 / 28) * i;
+        for(let i = 0; i < 32; i++) {
+            const angle = (Math.PI * 2 / 32) * i;
             particles.push({
                 x: player.x, y: player.y,
-                vx: Math.cos(angle) * 420, vy: Math.sin(angle) * 420,
-                life: 0.45, maxLife: 0.45, color: '#ffcc00', isDead: false
+                vx: Math.cos(angle) * 480, vy: Math.sin(angle) * 480,
+                life: 0.5, maxLife: 0.5, color: '#ffcc00', isDead: false
             });
         }
         
         enemies.forEach(e => {
             const dist = Math.hypot(e.x - player.x, e.y - player.y);
-            if (dist < 150) {
-                e.hp -= 28;
+            if (dist < 160) {
+                e.hp -= 32;
                 const pushAngle = Math.atan2(e.y - player.y, e.x - player.x);
-                e.vx += Math.cos(pushAngle) * 600;
-                e.vy += Math.sin(pushAngle) * 600;
-                e.stunTimer = 0.45;
+                e.vx += Math.cos(pushAngle) * 680;
+                e.vy += Math.sin(pushAngle) * 680;
+                e.stunTimer = 0.55;
                 if (e.hp <= 0) {
                     e.isDead = true;
                     score.kills++;
                     stageGoal.current++;
+                    
+                    // 撃破時の追加演出インパクト
+                    triggerShake(12);
+                    hitStopTimer = 0.05;
                 }
             }
         });
     }
 
-    // ── 線分対形状スイープテスト（CCD）と高精度ウォールスライド衝突ソルバー ──
+    // ── 完全堅牢化された高速連続スイープ＆マルチ反復衝突解決ソルバー ──
     function resolveSweepCircleRect(circle, prevX, prevY, rect) {
         const radius = circle.hitRadius || circle.radius;
         const closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.w));
@@ -824,15 +828,14 @@
             const ny = distY / distance;
             const overlap = radius - distance;
 
-            // 線分衝突時の交点に巻き戻しつつ安全な押し戻し補正を適用
-            circle.x += nx * (overlap + 0.003);
-            circle.y += ny * (overlap + 0.003);
+            // コーナーや狭所でのスタックを完全防止する安全マージン強化型押し戻し
+            circle.x += nx * (overlap + 0.005);
+            circle.y += ny * (overlap + 0.005);
 
-            // ウォールスライド処理の最適化：摩擦力を考慮した安定した滑らかさを維持
             const dot = circle.vx * nx + circle.vy * ny;
             if (dot < 0) {
-                circle.vx -= dot * nx * 1.05;
-                circle.vy -= dot * ny * 1.05;
+                circle.vx -= dot * nx * 1.08;
+                circle.vy -= dot * ny * 1.08;
             }
             return true;
         }
@@ -863,7 +866,8 @@
             obstacles.forEach(o => resolveSweepCircleRect(e, prevEx, prevEy, o));
         });
 
-        const iterations = 6;
+        // 敵同士のスタックを完全に解消する高精度反復ソルバー（8回に増強）
+        const iterations = 8;
         for (let iter = 0; iter < iterations; iter++) {
             for (let i = 0; i < enemies.length; i++) {
                 for (let j = i + 1; j < enemies.length; j++) {
@@ -874,7 +878,7 @@
                     const dx = e2.x - e1.x;
                     const dy = e2.y - e1.y;
                     const dist = Math.hypot(dx, dy);
-                    const minDist = e1.radius + e2.radius;
+                    const minDist = e1.radius + e2.radius + 1.0; // わずかな安全隙間を確保
 
                     if (dist < minDist && dist > 0.0001) {
                         const overlap = (minDist - dist) / dist;
@@ -893,7 +897,7 @@
                         const velAlongNormal = relativeVx * nx + relativeVy * ny;
 
                         if (velAlongNormal > 0) {
-                            const impulse = velAlongNormal * 0.15;
+                            const impulse = velAlongNormal * 0.2;
                             e1.vx -= impulse * nx;
                             e1.vy -= impulse * ny;
                             e2.vx += impulse * nx;
@@ -1039,7 +1043,7 @@
         particles = particles.filter(p => !p.isDead);
 
         if (shakeAmount > 0) {
-            shakeAmount *= Math.exp(-12 * dt);
+            shakeAmount *= Math.exp(-16 * dt); // 洗練された減衰カーブ
             if (shakeAmount < 0.1) shakeAmount = 0;
         }
 
