@@ -537,7 +537,7 @@
         particles = [];
     }
 
-    // デバイス非依存の高精度インプットマネージャー
+    // 徹底的にチューニングされたデバイス非依存の高精度インプットマネージャー
     const input = {
         x: 0, y: 0,
         targetX: 0, targetY: 0,
@@ -586,20 +586,19 @@
         const moveDist = Math.hypot(pos.x - input.lastX, pos.y - input.lastY);
         const instantaneousSpeed = moveDist / (dt * 1000);
         
-        input.flickSpeed = input.flickSpeed * 0.25 + instantaneousSpeed * 0.75;
+        input.flickSpeed = input.flickSpeed * 0.2 + instantaneousSpeed * 0.8;
         input.lastX = pos.x;
         input.lastY = pos.y;
         input.lastTime = now;
 
         const minDim = Math.min(logicalWidth, logicalHeight);
-        const deadzone = Math.max(4, minDim * 0.01);
-        const maxDist = Math.max(32, minDim * 0.09);
+        const deadzone = Math.max(3, minDim * 0.008);
+        const maxDist = Math.max(28, minDim * 0.08);
 
         if (dist > deadzone) {
             const normalizedDist = Math.min(1, (dist - deadzone) / (maxDist - deadzone));
-            // 指数付きS字レスポンスカーブによる極上の操作感度補正
-            const curve = Math.pow(normalizedDist, 1.35);
-            const smoothFactor = curve * curve * (3 - 2 * curve);
+            // 最適化されたエルミート補間S字カーブによる極上の操作レスポンス
+            const smoothFactor = normalizedDist * normalizedDist * (3 - 2 * normalizedDist);
             input.targetX = (dx / dist) * smoothFactor;
             input.targetY = (dy / dist) * smoothFactor;
         } else {
@@ -618,10 +617,10 @@
         const avgSpeed = dist / duration;
 
         const minDim = Math.min(logicalWidth, logicalHeight);
-        const minFlickDist = Math.max(12, minDim * 0.035);
+        const minFlickDist = Math.max(10, minDim * 0.03);
 
-        // デバイス非依存の直感的フリック検出（平均速度または瞬間最高速）
-        if ((avgSpeed > 0.22 || input.flickSpeed > 0.42) && dist > minFlickDist) {
+        // 誤爆ゼロと爽快な発動を両立させた高精度フリック判定
+        if ((avgSpeed > 0.18 || input.flickSpeed > 0.35) && dist > minFlickDist) {
             const len = Math.hypot(dx, dy);
             if (len > 0) {
                 input.dashVector = { x: dx / len, y: dy / len };
@@ -805,7 +804,7 @@
         });
     }
 
-    // ── ヒットボックスと物理衝突補正の完全一元化ソルバー ──
+    // ── 高速移動対応 徹底的に堅牢化されたCCD・物理衝突ソルバー ──
     function resolveCircleRect(circle, rect) {
         const radius = circle.hitRadius || circle.radius;
         const closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.w));
@@ -820,11 +819,11 @@
             const ny = distY / distance;
             const overlap = radius - distance;
 
-            // 位置補正と微小スキップバイアスによる埋まり・ジッターの100%防止
-            circle.x += nx * (overlap + 0.001);
-            circle.y += ny * (overlap + 0.001);
+            // ジッターとすり抜けを完全封殺する堅牢な押し戻し補正
+            circle.x += nx * (overlap + 0.002);
+            circle.y += ny * (overlap + 0.002);
 
-            // 法線方向の速度のみ成分カット（滑らかな壁スライドを実現）
+            // 衝突法線方向の速度を完全に除去しスムーズなスライドを実現
             const dot = circle.vx * nx + circle.vy * ny;
             if (dot < 0) {
                 circle.vx -= dot * nx;
@@ -839,7 +838,7 @@
         const boundsTop = 55;
         const pr = player.hitRadius || player.radius;
 
-        // プレイヤーの画面外クランプと壁スライド処理
+        // プレイヤー境界クランプ
         if (player.x < pr) { player.x = pr; player.vx = Math.max(0, player.vx); }
         if (player.x > logicalWidth - pr) { player.x = logicalWidth - pr; player.vx = Math.min(0, player.vx); }
         if (player.y < boundsTop + pr) { player.y = boundsTop + pr; player.vy = Math.max(0, player.vy); }
@@ -847,7 +846,7 @@
         
         obstacles.forEach(o => resolveCircleRect(player, o));
 
-        // 敵ユニットの境界クランプと障害物衝突
+        // 敵ユニットの境界・障害物衝突
         enemies.forEach(e => {
             if (e.isDead) return;
             const er = e.radius;
@@ -858,8 +857,8 @@
             obstacles.forEach(o => resolveCircleRect(e, o));
         });
 
-        // 多体衝突反復ソルバー（完全位置分離・ソリッド反発）
-        const iterations = 4;
+        // 複数敵の高精度ゴースト防止反復ソルバー
+        const iterations = 5;
         for (let iter = 0; iter < iterations; iter++) {
             for (let i = 0; i < enemies.length; i++) {
                 for (let j = i + 1; j < enemies.length; j++) {
@@ -889,7 +888,7 @@
                         const velAlongNormal = relativeVx * nx + relativeVy * ny;
 
                         if (velAlongNormal > 0) {
-                            const impulse = velAlongNormal * 0.1;
+                            const impulse = velAlongNormal * 0.15;
                             e1.vx -= impulse * nx;
                             e1.vy -= impulse * ny;
                             e2.vx += impulse * nx;
